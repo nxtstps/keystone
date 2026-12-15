@@ -1,0 +1,19 @@
+# Keystone frozen paths (Tier 2) — copy to the project root as `.frozen-paths`.
+#
+# One regex per line (matched against changed file paths). A PR that touches any of these FAILS
+# the frozen-paths CI gate and requires HUMAN ESCALATION — not the author's own approval.
+# There is no self-serve override. Add the project's own highest-risk files; examples:
+
+# Benefit/eligibility logic — a wrong edit miscomputes someone's entitlement
+^lib/server/eligibility/
+# Regulated field maps / schemas
+^lib/.*field.?map
+# Auth / crypto core
+^lib/server/auth/
+^lib/.*crypto
+# Committed database migrations (additive-only; a new migration is fine, editing one is not)
+^supabase/migrations/.*\.sql$
+# The security gates themselves (don't let a PR quietly weaken the wall)
+^\.github/workflows/keystone-security\.yml$
+^\.keystone/
+^\.frozen-paths$

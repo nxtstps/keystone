@@ -1,0 +1,103 @@
+# Nxt AI Compliance Keystone — semgrep rules
+#
+# Starting rules distilled from real failures. They are deliberately a little broad — tune the
+# `paths:` and add exceptions in the project rather than loosening the rule. Tier 1 turns on the
+# authz/validation/data rules; Tier 2 adds the PII-in-logs + audit rules. Run via the CI gate.
+# (Pattern bodies use YAML block scalars so the `:` inside object patterns parses cleanly.)
+
+rules:
+  # ---- Tier 1 -----------------------------------------------------------
+  - id: keystone-inline-role-as-authority
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >
+      Inline role check used as an authorization decision. Route authorization through the
+      single policy function (can()/authorize()), not a scattered role comparison. See
+      principles/authorization-and-state.md.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              if (<... $USER.role === "$ROLE" ...>) { ... }
+          - pattern: |
+              if (<... $USER.role == "$ROLE" ...>) { ... }
+    paths:
+      include: ["app/api/**", "pages/api/**", "src/server/**", "lib/server/**"]
+
+  - id: keystone-select-star-to-surface
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >
+      select("*") in a server/API path. Shape responses with a per-surface serializer; do not
+      ship a table's internal columns by default. See principles/data-protection.md.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $Q.select("*")
+          - pattern: |
+              $Q.select('*')
+    paths:
+      include: ["app/api/**", "pages/api/**", "src/server/**", "lib/server/**"]
+
+  - id: keystone-direct-status-update
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >
+      Direct status/state write. Route lifecycle changes through the single transition()
+      function so the legal-move check and the audit write can't be skipped. See
+      principles/authorization-and-state.md.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $Q.update({ ..., status: $S, ... })
+          - pattern: |
+              $Q.update({ status: $S })
+    paths:
+      include: ["app/**", "pages/**", "src/**", "lib/**"]
+      exclude: ["**/transition*.ts", "**/workflow/**", "**/stateMachine*.ts"]
+
+  # ---- Tier 2 -----------------------------------------------------------
+  - id: keystone-pii-in-logs
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >
+      Possible PII in an application/operational log. Logs are copied and widely readable —
+      personal/sensitive context belongs in the access-controlled audit trail, not stdout.
+      See principles/audit-and-logging.md.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $L.$M(..., {..., email: ...})
+          - pattern: |
+              $L.$M(..., {..., ssn: ...})
+          - pattern: |
+              $L.$M(..., {..., firstName: ...})
+          - pattern: |
+              $L.$M(..., {..., lastName: ...})
+          - pattern: |
+              $L.$M(..., {..., dob: ...})
+          - pattern: |
+              $L.$M(..., {..., phone: ...})
+          - pattern: |
+              $L.$M(..., {..., dateOfBirth: ...})
+    paths:
+      exclude: ["**/*.test.ts", "**/*.spec.ts", "tests/**"]
+
+  - id: keystone-sensitive-mutation-without-audit
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >
+      A delete/update on what may be sensitive data with no visible audit call nearby. Confirm
+      the mutation routes through logEvent()/the audit layer. See principles/audit-and-logging.md.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $Q.delete()
+          - pattern: |
+              $Q.update(...)
+      - pattern-not-inside: |
+          { ... logEvent(...); ... }
+      - pattern-not-inside: |
+          { ... audit(...); ... }
+    paths:
+      include: ["lib/server/**", "src/server/**", "app/api/**"]
+      exclude: ["**/*.test.ts", "tests/**"]

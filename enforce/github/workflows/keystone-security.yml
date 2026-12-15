@@ -1,0 +1,93 @@
+# Nxt AI Compliance Keystone — security CI gate
+#
+# Copy to the PROJECT's .github/workflows/. This is "the wall": it runs on every PR and blocks
+# merge on a security regression. Jobs are TIER-GATED — keep the jobs for your tier, delete the
+# ones above it (Tier 0 = secret-scan + dep-audit + headers; Tier 1 += semgrep + ratchet;
+# Tier 2 += frozen-paths). Pin action SHAs/versions; the ones below are examples to pin.
+
+name: Keystone Security
+
+on:
+  pull_request:
+  push:
+    branches: [main, Development]
+
+permissions:
+  contents: read
+
+jobs:
+  # ---- Tier 0 (everyone) --------------------------------------------------
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2   # pin to a SHA in the project
+        env:
+          GITLEAKS_ENABLE_SUMMARY: "true"
+
+  dep-audit:
+    name: Dependency audit (high/critical)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - run: npm audit --audit-level=high
+
+  headers-check:
+    name: Security headers wired
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assert security headers config is present
+        run: |
+          grep -R "Strict-Transport-Security" --include="*.ts" --include="*.js" . \
+            && grep -R "Content-Security-Policy" --include="*.ts" --include="*.js" . \
+            || { echo "::error::Keystone: security headers not found (see enforce/next/security-headers.ts)"; exit 1; }
+
+  # ---- Tier 1+ (delete for Tier 0) ---------------------------------------
+  semgrep:
+    name: Static rules (semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install semgrep==1.* && semgrep --error --config .keystone/semgrep/keystone.yml
+
+  keystone-ratchet:
+    name: Ratchet (no new violations)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - run: node .keystone/scripts/keystone-ratchet.mjs
+
+  # ---- Tier 2 (delete for Tier 0/1) --------------------------------------
+  frozen-paths:
+    name: Frozen paths untouched
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Block diffs that touch a frozen path
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          changed=$(git diff --name-only "$base"...HEAD)
+          [ -f .frozen-paths ] || { echo "no .frozen-paths — skipping"; exit 0; }
+          while IFS= read -r pat; do
+            case "$pat" in ""|\#*) continue;; esac
+            if echo "$changed" | grep -qE "$pat"; then
+              echo "::error::Keystone: PR touches a FROZEN path ($pat). Human escalation required."
+              exit 1
+            fi
+          done < .frozen-paths
+          echo "No frozen paths touched."
+
+# NOTE: convention above assumes Keystone assets installed under .keystone/ in the project.
+# Adjust the paths if you place semgrep/scripts elsewhere.
