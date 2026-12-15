@@ -3,6 +3,15 @@
 Keystone is versioned with semver. A project pins the version it installed (in its
 `COMPLIANCE.md`) and re-syncs when it moves. Breaking changes to a gate = a major bump.
 
+## 1.0.2 — 2026-12-15
+Close three more subtle CI-gate-bypass vectors found by the adversarial security review (defense
+in depth on top of the CODEOWNERS backstop):
+- **`.semgrepignore`** is now restored from the base ref (or removed) before semgrep runs, and
+  semgrep runs with `--x-ignore-semgrepignore-files` — a PR can't exclude its own files.
+- **Frozen-path diff** uses `--no-renames` so a rename lists both the old (frozen) and new path,
+  and `core.quotePath=false -z` (NUL-separated) so path quoting can't dodge the regex.
+- `.semgrepignore` and `.github/CODEOWNERS` added to the always-frozen gate-file set + CODEOWNERS.
+
 ## 1.0.1 — 2026-12-15
 Harden the gates against the thing Keystone itself warns about — a PR author bypassing the gate.
 (Caught by an automated security review of the 1.0.0 push; Keystone dogfooding its own

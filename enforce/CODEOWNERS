@@ -4,7 +4,7 @@
 # from Code Owners" on the default branch. THIS is what actually stops a PR from editing the
 # gate itself: a CI workflow is always editable by the PR that changes it, so the real wall for
 # the gate's own files is a required human reviewer, not CI. The CI jobs read their config from
-# the base commit as defense in depth; CODEOWNERS + branch protection is the last word.
+# the base commit (defense in depth); CODEOWNERS + branch protection is the last word.
 #
 # Replace @your-org/security with your real security owner (team or user).
 
@@ -13,6 +13,7 @@
 /.keystone/                                 @your-org/security
 /keystone-ratchet.baseline.json             @your-org/security
 /.frozen-paths                              @your-org/security
+/.semgrepignore                             @your-org/security
 /.github/CODEOWNERS                          @your-org/security
 
 # Add the project's own highest-risk paths (mirror .frozen-paths), e.g.:
