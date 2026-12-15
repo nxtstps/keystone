@@ -31,7 +31,7 @@ const CHECKS = [
   {
     id: "inline-role-as-authority",
     exts: [".ts", ".tsx", ".js"],
-    dirs: ["app/api", "pages/api", "src/server", "lib/server"],
+    dirs: ["app/api", "pages/api", "src/app/api", "src/pages/api", "src/server", "lib/server", "src/lib/server"],
     re: /\.role\s*===?\s*["'`]/,
   },
   { id: "select-star-to-surface", exts: [".ts", ".tsx", ".js"], dirs: ["app", "src", "lib", "pages"], re: /\.select\(\s*["'`]\*["'`]\s*\)/ },

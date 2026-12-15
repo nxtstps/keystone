@@ -21,7 +21,7 @@ rules:
           - pattern: |
               if (<... $USER.role == "$ROLE" ...>) { ... }
     paths:
-      include: ["app/api/**", "pages/api/**", "src/server/**", "lib/server/**"]
+      include: ["app/api/**", "pages/api/**", "src/app/api/**", "src/pages/api/**", "src/server/**", "lib/server/**", "src/lib/server/**"]
 
   - id: keystone-select-star-to-surface
     languages: [typescript, javascript]
@@ -36,7 +36,7 @@ rules:
           - pattern: |
               $Q.select('*')
     paths:
-      include: ["app/api/**", "pages/api/**", "src/server/**", "lib/server/**"]
+      include: ["app/api/**", "pages/api/**", "src/app/api/**", "src/pages/api/**", "src/server/**", "lib/server/**", "src/lib/server/**"]
 
   - id: keystone-direct-status-update
     languages: [typescript, javascript]
@@ -99,5 +99,5 @@ rules:
       - pattern-not-inside: |
           { ... audit(...); ... }
     paths:
-      include: ["lib/server/**", "src/server/**", "app/api/**"]
+      include: ["lib/server/**", "src/lib/server/**", "src/server/**", "app/api/**", "src/app/api/**", "src/pages/api/**"]
       exclude: ["**/*.test.ts", "tests/**"]
