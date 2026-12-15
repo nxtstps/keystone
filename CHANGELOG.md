@@ -3,6 +3,12 @@
 Keystone is versioned with semver. A project pins the version it installed (in its
 `COMPLIANCE.md`) and re-syncs when it moves. Breaking changes to a gate = a major bump.
 
+## 1.0.3 — 2026-12-15
+- **Frozen-paths job fails CLOSED on a diff error.** A failed `git diff` inside a process
+  substitution yielded an empty change list and silently passed; now the diff is captured to a
+  file with its exit code checked (and `git merge-base` is verified first), failing the job if
+  git can't produce the diff.
+
 ## 1.0.2 — 2026-12-15
 Close three more subtle CI-gate-bypass vectors found by the adversarial security review (defense
 in depth on top of the CODEOWNERS backstop):

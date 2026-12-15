@@ -114,9 +114,15 @@ jobs:
         shell: bash
         run: |
           base="${{ github.event.pull_request.base.sha }}"
+          # Fail CLOSED if git can't produce the diff (a failed diff in a process substitution
+          # yields an empty list and silently passes). Capture to a file, check the exit code.
+          git merge-base "$base" HEAD >/dev/null 2>&1 || { echo "::error::no merge-base with $base — failing closed"; exit 1; }
+          tmp="$(mktemp)"
           # --no-renames: a rename lists BOTH the old (frozen) and new path.
           # core.quotePath=false + -z: raw, NUL-separated paths — no quoting differential.
-          mapfile -d '' changed < <(git -c core.quotePath=false diff --name-only --no-renames -z "$base"...HEAD)
+          git -c core.quotePath=false diff --name-only --no-renames -z "$base"...HEAD > "$tmp" \
+            || { echo "::error::git diff failed — failing closed"; exit 1; }
+          mapfile -d '' changed < "$tmp"
 
           # The gate's OWN files are always frozen: editing them to weaken the wall needs CODEOWNERS.
           always='(^\.frozen-paths$)|(^\.github/workflows/keystone-security\.yml$)|(^\.keystone/)|(^keystone-ratchet\.baseline\.json$)|(^\.semgrepignore$)|(^\.github/CODEOWNERS$)'
