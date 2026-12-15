@@ -65,6 +65,11 @@ Copy the tier's `enforce/` assets into the project and wire them up. For the ful
 6. **PR discipline** — `enforce/PULL_REQUEST_TEMPLATE.md` + `enforce/security-checklist.md`.
 7. **Frozen paths (Tier 2)** — `enforce/.frozen-paths.example` → `.frozen-paths`, listing the
    files that may only change by human escalation.
+8. **Protect the gate itself** — `enforce/CODEOWNERS` → `.github/CODEOWNERS`, and turn on branch
+   protection with "Require review from Code Owners" on the gate files (workflow, `.keystone/`,
+   the baseline, `.frozen-paths`). A CI gate a PR author can edit is not a gate; the required
+   reviewer is the real backstop. (The gate jobs also read their config from the base commit as
+   defense in depth.)
 
 Pin the Keystone **version** you installed in the project's `COMPLIANCE.md` (see `VERSION`),
 so the project can be re-synced when the standard moves. **Do not copy-fork and diverge.**

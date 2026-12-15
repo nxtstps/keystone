@@ -3,23 +3,28 @@
  * Nxt AI Compliance Keystone — the ratchet.
  *
  * Dependency-free. Scans the repo for a small set of security-smell patterns, counts them per
- * check, and compares against a committed baseline (keystone-ratchet.baseline.json). The count
- * for a check may SHRINK but never GROW — so pre-existing issues are frozen in place and no new
- * one can land. This is what makes mid-project adoption possible without a stop-the-world fix.
+ * check, and compares against a baseline (keystone-ratchet.baseline.json). The count for a check
+ * may SHRINK but never GROW — so pre-existing issues are frozen in place and no new one can land.
+ * This is what makes mid-project adoption possible without a stop-the-world fix.
  *
  *   node keystone-ratchet.mjs            # check; exit 1 if any count grew past baseline
  *   node keystone-ratchet.mjs --update   # write the current counts as the new baseline
  *   node keystone-ratchet.mjs --list     # print current counts + offending files
  *
- * Tune CHECKS and the baseline for the project; keep the baseline committed. These are heuristic
- * line scans (not a full parser) — semgrep (enforce/semgrep) is the precise companion; the
- * ratchet exists so even a project without semgrep in CI still can't get worse.
+ * ANTI-BYPASS: a PR must not be able to pass by raising its OWN baseline (or editing this
+ * script). In CI, run the ratchet with the baseline taken from the BASE commit:
+ *   git show "$BASE":keystone-ratchet.baseline.json > /tmp/base.json
+ *   KEYSTONE_BASELINE_FILE=/tmp/base.json node "$BASE":...keystone-ratchet.mjs   # (script from base too)
+ * `--update` always writes the committed baseline; the KEYSTONE_BASELINE_FILE env only affects
+ * the read used for the check. Back this with CODEOWNERS + branch protection on the baseline,
+ * this script, and the workflow (see enforce/CODEOWNERS) — CI alone is author-editable.
  */
 import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = process.cwd();
-const BASELINE = path.join(ROOT, "keystone-ratchet.baseline.json");
+const BASELINE = path.join(ROOT, "keystone-ratchet.baseline.json");          // committed baseline (--update target)
+const BASELINE_FILE = process.env.KEYSTONE_BASELINE_FILE || BASELINE;        // baseline used for the CHECK (base-ref in CI)
 const SKIP_DIRS = new Set(["node_modules", ".git", ".next", "dist", "build", "coverage", ".turbo"]);
 
 const CHECKS = [
@@ -82,7 +87,7 @@ const mode = process.argv[2];
 const { counts, hits } = run();
 
 if (mode === "--update") {
-  fs.writeFileSync(BASELINE, JSON.stringify(counts, null, 2) + "\n");
+  fs.writeFileSync(BASELINE, JSON.stringify(counts, null, 2) + "\n");  // always the committed file
   console.log("Keystone ratchet baseline written:", counts);
   process.exit(0);
 }
@@ -95,8 +100,8 @@ if (mode === "--list") {
 }
 
 let baseline = {};
-if (fs.existsSync(BASELINE)) baseline = JSON.parse(fs.readFileSync(BASELINE, "utf8"));
-else { console.error("No keystone-ratchet.baseline.json. Run: node keystone-ratchet.mjs --update"); process.exit(2); }
+if (fs.existsSync(BASELINE_FILE)) baseline = JSON.parse(fs.readFileSync(BASELINE_FILE, "utf8"));
+else { console.error(`No baseline at ${BASELINE_FILE}. Run: node keystone-ratchet.mjs --update`); process.exit(2); }
 
 let failed = false;
 for (const id of Object.keys(counts)) {

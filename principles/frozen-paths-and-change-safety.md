@@ -14,6 +14,14 @@ Enforce it two ways, so it doesn't depend on anyone remembering:
 There is **no self-serve override** — no label, no magic token. A gate the actor can lift for
 themselves is a speed bump. Escalation is the system working, not a failure.
 
+**This applies to the gates themselves.** A CI workflow is editable by the PR that changes it, so
+a PR could weaken `.frozen-paths`, raise the ratchet baseline, or edit the workflow *in the same
+PR* and sail through. Close that hole: (1) have the gate read its config (frozen-paths list,
+baseline, rules) from the **base commit**, not the PR tree; (2) treat any change to the gate's
+own files as a frozen-path hit; and (3) back it with **CODEOWNERS + branch protection** on those
+files (`enforce/CODEOWNERS`) — the required human reviewer is the real wall, because CI alone is
+always author-editable.
+
 ## Migrations are additive; never edit a committed one (Tier 1+)
 A new migration is normal work. **Editing a committed migration is not** — it causes drift that
 silently breaks every future deploy. Destructive migrations (`DROP`/`TRUNCATE`/`DELETE`/

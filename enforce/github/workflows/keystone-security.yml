@@ -4,6 +4,11 @@
 # merge on a security regression. Jobs are TIER-GATED — keep the jobs for your tier, delete the
 # ones above it (Tier 0 = secret-scan + dep-audit + headers; Tier 1 += semgrep + ratchet;
 # Tier 2 += frozen-paths). Pin action SHAs/versions; the ones below are examples to pin.
+#
+# IMPORTANT — a CI gate a PR author can edit is not a gate. The jobs below read their config
+# (frozen-paths list, ratchet baseline) from the BASE commit, not the PR tree, and treat changes
+# to the gate's own files as a frozen-path hit. BUT CI alone is always author-editable: the real
+# backstop is CODEOWNERS + branch protection on these files (see enforce/CODEOWNERS). Install both.
 
 name: Keystone Security
 
@@ -54,18 +59,44 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install semgrep==1.* && semgrep --error --config .keystone/semgrep/keystone.yml
+      - name: Run semgrep with rules from the BASE commit (not the PR tree)
+        run: |
+          pip install semgrep==1.*
+          cfg=".keystone/semgrep/keystone.yml"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            git show "$base:$cfg" > /tmp/keystone-rules.yml 2>/dev/null \
+              || { echo "::error::$cfg missing on base — failing closed"; exit 1; }
+            cfg=/tmp/keystone-rules.yml
+          fi
+          semgrep --error --config "$cfg"
 
   keystone-ratchet:
     name: Ratchet (no new violations)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
-      - run: node .keystone/scripts/keystone-ratchet.mjs
+      - name: Ratchet against the BASE baseline (a PR cannot raise its own baseline)
+        run: |
+          base_json="keystone-ratchet.baseline.json"
+          script=".keystone/scripts/keystone-ratchet.mjs"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            # Baseline AND script come from base, so neither can be edited in the PR to pass.
+            git show "$base:$base_json" > /tmp/keystone-baseline.json 2>/dev/null \
+              || { echo "::error::$base_json missing on base — run --update and commit it"; exit 1; }
+            git show "$base:$script"   > /tmp/keystone-ratchet.mjs 2>/dev/null \
+              || { echo "::error::$script missing on base"; exit 1; }
+            KEYSTONE_BASELINE_FILE=/tmp/keystone-baseline.json node /tmp/keystone-ratchet.mjs
+          else
+            node "$script"
+          fi
 
   # ---- Tier 2 (delete for Tier 0/1) --------------------------------------
   frozen-paths:
@@ -75,19 +106,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: Block diffs that touch a frozen path
+      - name: Block diffs that touch a frozen path (patterns from BASE; gate files always frozen)
         run: |
           base="${{ github.event.pull_request.base.sha }}"
           changed=$(git diff --name-only "$base"...HEAD)
-          [ -f .frozen-paths ] || { echo "no .frozen-paths — skipping"; exit 0; }
-          while IFS= read -r pat; do
+
+          # The gate's OWN files are always frozen: a PR that edits them to weaken the wall is
+          # itself a frozen-path hit and needs human (CODEOWNERS) escalation.
+          always='(^\.frozen-paths$)|(^\.github/workflows/keystone-security\.yml$)|(^\.keystone/)|(^keystone-ratchet\.baseline\.json$)'
+          if echo "$changed" | grep -qE "$always"; then
+            echo "::error::PR modifies a Keystone gate file (.frozen-paths / workflow / .keystone / baseline). Human escalation (CODEOWNERS) required."
+            exit 1
+          fi
+
+          # The pattern list is read from BASE — editing .frozen-paths in the PR can't disable it.
+          patterns=$(git show "$base":.frozen-paths 2>/dev/null) || {
+            echo "No .frozen-paths on base (not a Tier-2 project, or not yet set) — gate-file check still applied."; exit 0; }
+
+          echo "$patterns" | while IFS= read -r pat; do
             case "$pat" in ""|\#*) continue;; esac
             if echo "$changed" | grep -qE "$pat"; then
-              echo "::error::Keystone: PR touches a FROZEN path ($pat). Human escalation required."
+              echo "::error::PR touches a FROZEN path ($pat). Human escalation required."
               exit 1
             fi
-          done < .frozen-paths
+          done
           echo "No frozen paths touched."
 
 # NOTE: convention above assumes Keystone assets installed under .keystone/ in the project.
-# Adjust the paths if you place semgrep/scripts elsewhere.
+# Adjust the paths if you place semgrep/scripts elsewhere. Pair this workflow with
+# enforce/CODEOWNERS + branch protection requiring CODEOWNERS review — that is what actually
+# stops a PR from editing the gate itself; CI is defense in depth, not the last word.
