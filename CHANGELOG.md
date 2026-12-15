@@ -3,6 +3,34 @@
 Keystone is versioned with semver. A project pins the version it installed (in its
 `COMPLIANCE.md`) and re-syncs when it moves. Breaking changes to a gate = a major bump.
 
+## 2.0.0 — 2026-12-15
+Fixes found adopting Keystone mid-project on a Next.js app with a `src/` folder (SouthLake CRM).
+**Major** because a wider scan can raise an installed project's ratchet counts (a gate change).
+
+**Upgrade:** copy the changed files, run `node .keystone/scripts/keystone-ratchet.mjs --list`,
+review any new hits (fix them, or accept them in `COMPLIANCE.md`), then `--update` once and
+commit. Re-wire the headers with the new options (below).
+
+- **`src/` layouts are scanned.** The ratchet and the semgrep rules now cover `src/app/api`,
+  `src/pages/api` and `src/lib/server`, not only top-level `app/api`, `pages/api` and `lib/server`.
+- **`nosemgrep` can't hide a finding:** semgrep runs with `--disable-nosem` (an inline comment
+  is a self-serve override).
+- **Tier filter for semgrep:** the Tier-2 rules (PII in logs, mutation without audit) are
+  excluded unless `TIER2: "true"`; before, a Tier-1 project ran every rule.
+- **Semgrep ratchets too:** on PRs it reports only findings the PR adds (`--baseline-commit`),
+  so mid-project adoption doesn't block on findings already on the base branch.
+- **First adoption works:** when the base has no `.keystone/` yet, the adopting PR's own rules,
+  ratchet and baseline are used (once). Afterwards everything still comes from the base.
+- **Secret scan without a licence:** `gitleaks-action` needs a paid licence for
+  organization-owned repos; the template now runs the pinned, checksum-checked gitleaks binary.
+- **Headers template** takes options: extra `connect`/`media` origins (e.g. Supabase),
+  `allowDevices` (microphone/camera for apps that record or capture), and `dev` (adds
+  `'unsafe-eval'` and `ws:` for `next dev` only; the plain template broke `next dev`). Adds
+  `object-src 'none'` and `media-src`.
+- **Headers check** now requires `next.config` to *return* the headers, not just mention them,
+  and skips `node_modules`.
+- CI Node 20 → 24 (match the project's version).
+
 ## 1.0.3 — 2026-12-15
 - **Frozen-paths job fails CLOSED on a diff error.** A failed `git diff` inside a process
   substitution yielded an empty change list and silently passed; now the diff is captured to a

@@ -13,6 +13,9 @@ adoption pattern.
    - Note missing headers, un-RLS'd tables, PII in logs, inline authz, etc.
 2. **Baseline.** Freeze the current state so it doesn't block you:
    - `node .keystone/scripts/keystone-ratchet.mjs --update` → commit `keystone-ratchet.baseline.json`.
+   - Semgrep needs no baseline file: on PRs the CI gate runs it with `--baseline-commit`, so only
+     findings a PR *adds* fail. The first adoption PR uses its own copies of the rules (the base
+     has none yet); every later PR is judged by the base's.
    - The existing violations are now *recorded*, not *blocking*.
 3. **Gate forward.** Turn the CI gate ON so it **blocks new** violations. From this commit, the
    project cannot get worse — every PR is held to the standard even while the legacy debt remains.

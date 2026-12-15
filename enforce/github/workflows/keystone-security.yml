@@ -30,10 +30,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: gitleaks
-        uses: gitleaks/gitleaks-action@v2   # pin to a SHA in the project
+      # gitleaks-action needs a paid licence for repos owned by an organization, so run the
+      # gitleaks binary directly: pinned version, checksum-checked. Update both values together
+      # (checksums: https://github.com/gitleaks/gitleaks/releases).
+      - name: gitleaks (this PR's commits; the whole history on a push)
         env:
-          GITLEAKS_ENABLE_SUMMARY: "true"
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  # linux_x64
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          curl -sSLo /tmp/gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tgz -C /tmp gitleaks
+          if [ -n "$BASE_SHA" ]; then range="--log-opts=${BASE_SHA}..HEAD"; else range=""; fi
+          /tmp/gitleaks git --redact --no-banner $range .
 
   dep-audit:
     name: Dependency audit (high/critical)
@@ -41,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "20" }
+        with: { node-version: "24" }   # match the project's Node version
       - run: npm audit --audit-level=high
 
   headers-check:
@@ -49,11 +59,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Assert security headers config is present
+      # A quick check that the headers exist AND that next.config returns them (an import alone
+      # doesn't count). Stronger: a unit test that calls next.config's headers() and checks the
+      # CSP + HSTS are in the result, and a curl of the deployed URL before launch.
+      - name: Assert security headers config is present and returned
         run: |
-          grep -R "Strict-Transport-Security" --include="*.ts" --include="*.js" . \
-            && grep -R "Content-Security-Policy" --include="*.ts" --include="*.js" . \
-            || { echo "::error::Keystone: security headers not found (see enforce/next/security-headers.ts)"; exit 1; }
+          grep -R -l "Strict-Transport-Security" --include="*.ts" --include="*.js" --exclude-dir=node_modules . >/dev/null \
+            && grep -R -l "Content-Security-Policy" --include="*.ts" --include="*.js" --exclude-dir=node_modules . >/dev/null \
+            && grep -E -q "return[[:space:]]+securityHeaders\(" next.config.* \
+            || { echo "::error::Keystone: security headers not found or not returned from next.config headers() (see enforce/next/security-headers.ts)"; exit 1; }
 
   # ---- Tier 1+ (delete for Tier 0) ---------------------------------------
   semgrep:
@@ -65,19 +79,42 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: Run semgrep with rules + ignore-file from BASE (not the PR tree)
+        env:
+          # Tier 1 projects: leave TIER2 empty. Tier 2 projects: set it to "true".
+          TIER2: ""
         run: |
           pip install semgrep==1.*
+          mkdir -p /tmp/keystone
           cfg=".keystone/semgrep/keystone.yml"
+          extra=()
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="${{ github.event.pull_request.base.sha }}"
-            git show "$base:$cfg" > /tmp/keystone-rules.yml 2>/dev/null \
-              || { echo "::error::$cfg missing on base — failing closed"; exit 1; }
-            cfg=/tmp/keystone-rules.yml
+            if git cat-file -e "$base:$cfg" 2>/dev/null; then
+              git show "$base:$cfg" > /tmp/keystone/keystone.yml
+            elif ! git cat-file -e "$base:.keystone" 2>/dev/null && [ -f "$cfg" ]; then
+              # First adoption only: the base has no .keystone/ at all, so the adopting PR's copy is used.
+              echo "::notice::Keystone not on the base yet — using this PR's rules (first adoption only)"
+              cp "$cfg" /tmp/keystone/keystone.yml
+            else
+              echo "::error::$cfg missing on base — failing closed"; exit 1
+            fi
             # A PR must not be able to exclude its own files via .semgrepignore — restore the
             # base version (or remove it entirely if base has none).
             git show "$base:.semgrepignore" > .semgrepignore 2>/dev/null || rm -f .semgrepignore
+            # Ratchet for semgrep: report only findings this PR adds, so pre-existing ones
+            # (mid-project adoption) don't block. Fixing them is the burn-down.
+            extra+=(--baseline-commit "$base")
+          else
+            cp "$cfg" /tmp/keystone/keystone.yml
           fi
-          semgrep --error --x-ignore-semgrepignore-files --config "$cfg"
+          # Tier filter: the Tier-2 rules are off for Tier 0/1 projects. Rule ids are prefixed by
+          # the config's path, hence the fixed /tmp/keystone/ location.
+          if [ "$TIER2" != "true" ]; then
+            extra+=(--exclude-rule tmp.keystone.keystone-pii-in-logs --exclude-rule tmp.keystone.keystone-sensitive-mutation-without-audit)
+          fi
+          # --disable-nosem: an inline `nosemgrep` comment can't hide a finding (a self-serve override).
+          semgrep --error --metrics=off --x-ignore-semgrepignore-files --disable-nosem \
+            --config /tmp/keystone/keystone.yml "${extra[@]}"
 
   keystone-ratchet:
     name: Ratchet (no new violations)
@@ -86,17 +123,23 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
-        with: { node-version: "20" }
+        with: { node-version: "24" }   # match the project's Node version
       - name: Ratchet against the BASE baseline + BASE script (a PR cannot raise its own baseline)
         run: |
           base_json="keystone-ratchet.baseline.json"
           script=".keystone/scripts/keystone-ratchet.mjs"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="${{ github.event.pull_request.base.sha }}"
-            git show "$base:$base_json" > /tmp/keystone-baseline.json 2>/dev/null \
-              || { echo "::error::$base_json missing on base — run --update and commit it"; exit 1; }
-            git show "$base:$script"   > /tmp/keystone-ratchet.mjs 2>/dev/null \
-              || { echo "::error::$script missing on base"; exit 1; }
+            if ! git cat-file -e "$base:.keystone" 2>/dev/null && [ -f "$script" ] && [ -f "$base_json" ]; then
+              # First adoption only: the base has no .keystone/ at all, so the adopting PR's copies are used.
+              echo "::notice::Keystone not on the base yet — using this PR's ratchet + baseline (first adoption only)"
+              cp "$base_json" /tmp/keystone-baseline.json; cp "$script" /tmp/keystone-ratchet.mjs
+            else
+              git show "$base:$base_json" > /tmp/keystone-baseline.json 2>/dev/null \
+                || { echo "::error::$base_json missing on base — run --update and commit it"; exit 1; }
+              git show "$base:$script"   > /tmp/keystone-ratchet.mjs 2>/dev/null \
+                || { echo "::error::$script missing on base"; exit 1; }
+            fi
             KEYSTONE_BASELINE_FILE=/tmp/keystone-baseline.json node /tmp/keystone-ratchet.mjs
           else
             node "$script"
